@@ -27,8 +27,12 @@ export interface Post {
 export interface PostWithMeta extends Post {
   interests: Interest[];
   author: Profile;
-  /** Number of the viewer's interests this post matches (0 = no match). */
+  /** Number of the viewer's explicit interests this post matches (0 = no match). */
   score?: number;
+  /** The viewer follows this post's author. */
+  followed?: boolean;
+  /** Post matches an interest the viewer has saved content in (ranking boost). */
+  saveBoosted?: boolean;
 }
 
 export interface CreatorSummary extends Profile {

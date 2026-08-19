@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   getFeedPosts,
+  getFollowingFeedPosts,
   getRecommendedCreators,
   getUserInterests,
 } from "@/lib/db";
@@ -13,22 +14,28 @@ import { CreatorCard } from "@/components/CreatorCard";
 import { InterestChip } from "@/components/InterestChip";
 import type { CreatorSummary, Interest, PostWithMeta } from "@/lib/types";
 
+type Tab = "forYou" | "following";
+
 export default function HomePage() {
   const { user, profile } = useAuth();
   const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<Tab>("forYou");
   const [feed, setFeed] = useState<PostWithMeta[]>([]);
+  const [followingFeed, setFollowingFeed] = useState<PostWithMeta[]>([]);
   const [creators, setCreators] = useState<CreatorSummary[]>([]);
   const [interests, setInterests] = useState<Interest[]>([]);
 
   const load = useCallback(async () => {
     if (!user) return;
     setLoading(true);
-    const [feedPosts, recs, mine] = await Promise.all([
+    const [feedPosts, followingPosts, recs, mine] = await Promise.all([
       getFeedPosts(user.id),
+      getFollowingFeedPosts(user.id),
       getRecommendedCreators(user.id),
       getUserInterests(user.id),
     ]);
     setFeed(feedPosts);
+    setFollowingFeed(followingPosts);
     setCreators(recs);
     setInterests(mine);
     setLoading(false);
@@ -79,60 +86,108 @@ export default function HomePage() {
           </p>
         </div>
 
-        <div className="mb-6 rounded-2xl border border-slate-200 bg-white p-4">
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-sm font-bold uppercase tracking-wide text-slate-400">
-              Your interests
-            </h2>
-            <Link
-              href="/onboarding"
-              className="text-sm font-semibold text-brand-700 hover:underline"
-            >
-              Edit
-            </Link>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {interests.map((interest) => (
-              <InterestChip key={interest.id} interest={interest} />
-            ))}
-          </div>
+        <div className="mb-6 flex gap-1 border-b border-slate-200">
+          <TabButton active={tab === "forYou"} onClick={() => setTab("forYou")}>
+            For You
+          </TabButton>
+          <TabButton
+            active={tab === "following"}
+            onClick={() => setTab("following")}
+          >
+            Following{followingFeed.length > 0 ? ` (${followingFeed.length})` : ""}
+          </TabButton>
         </div>
 
-        <h2 className="mb-4 text-lg font-bold text-slate-900">For You</h2>
-
-        {feed.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
-            <p className="text-2xl">🔍</p>
-            <p className="mt-2 font-semibold text-slate-700">No posts match yet</p>
-            <p className="mt-1 text-sm text-slate-500">
-              Try adding more interests, or be the first creator to post about
-              something you love.
-            </p>
-            <div className="mt-4 flex justify-center gap-2">
-              <Link
-                href="/onboarding"
-                className="rounded-full bg-brand-600 px-5 py-2 text-sm font-semibold text-white hover:bg-brand-700"
-              >
-                Edit interests
-              </Link>
-              {profile?.is_creator && (
+        {tab === "forYou" ? (
+          <>
+            <div className="mb-6 rounded-2xl border border-slate-200 bg-white p-4">
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="text-sm font-bold uppercase tracking-wide text-slate-400">
+                  Your interests
+                </h2>
                 <Link
-                  href="/create"
-                  className="rounded-full border border-slate-300 bg-white px-5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                  href="/onboarding"
+                  className="text-sm font-semibold text-brand-700 hover:underline"
                 >
-                  Create a post
+                  Edit
                 </Link>
-              )}
-            </div>
-          </div>
-        ) : (
-          <div className="grid gap-4 sm:grid-cols-2">
-            {feed.map((post) => (
-              <div key={post.id} className="animate-fade-in">
-                <PostCard post={post} />
               </div>
-            ))}
-          </div>
+              <div className="flex flex-wrap gap-2">
+                {interests.map((interest) => (
+                  <InterestChip key={interest.id} interest={interest} />
+                ))}
+              </div>
+            </div>
+
+            <h2 className="mb-4 text-lg font-bold text-slate-900">For You</h2>
+
+            {feed.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
+                <p className="text-2xl">🔍</p>
+                <p className="mt-2 font-semibold text-slate-700">No posts match yet</p>
+                <p className="mt-1 text-sm text-slate-500">
+                  Try adding more interests, or be the first creator to post about
+                  something you love.
+                </p>
+                <div className="mt-4 flex justify-center gap-2">
+                  <Link
+                    href="/onboarding"
+                    className="rounded-full bg-brand-600 px-5 py-2 text-sm font-semibold text-white hover:bg-brand-700"
+                  >
+                    Edit interests
+                  </Link>
+                  {profile?.is_creator && (
+                    <Link
+                      href="/create"
+                      className="rounded-full border border-slate-300 bg-white px-5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      Create a post
+                    </Link>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2">
+                {feed.map((post) => (
+                  <div key={post.id} className="animate-fade-in">
+                    <PostCard post={post} />
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            <h2 className="mb-4 text-lg font-bold text-slate-900">Following</h2>
+            {followingFeed.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center">
+                <p className="text-2xl">👀</p>
+                <p className="mt-2 font-semibold text-slate-700">
+                  Nothing from creators you follow yet
+                </p>
+                <p className="mt-1 text-sm text-slate-500">
+                  Follow creators and their latest posts will show up here, newest
+                  first.
+                </p>
+                <div className="mt-4 flex justify-center gap-2">
+                  <Link
+                    href="/search"
+                    className="rounded-full bg-brand-600 px-5 py-2 text-sm font-semibold text-white hover:bg-brand-700"
+                  >
+                    Discover creators
+                  </Link>
+                </div>
+              </div>
+            ) : (
+              <div className="grid gap-4 sm:grid-cols-2">
+                {followingFeed.map((post) => (
+                  <div key={post.id} className="animate-fade-in">
+                    <PostCard post={post} />
+                  </div>
+                ))}
+              </div>
+            )}
+          </>
         )}
       </div>
 
@@ -153,5 +208,28 @@ export default function HomePage() {
         )}
       </aside>
     </div>
+  );
+}
+
+function TabButton({
+  active,
+  onClick,
+  children,
+}: {
+  active: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      className={`-mb-px rounded-t-lg border-b-2 px-4 py-2 text-sm font-semibold transition ${
+        active
+          ? "border-brand-600 text-brand-700"
+          : "border-transparent text-slate-500 hover:text-slate-800"
+      }`}
+    >
+      {children}
+    </button>
   );
 }

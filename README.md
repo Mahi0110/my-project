@@ -67,7 +67,7 @@ To switch to a real backend:
 ```
 Landing → Authentication → Profile → Onboarding → Interest DNA
    → Discovery Feed → Creators + Posts → Follow / Save / View
-   → Behavioral signals (later) → Better recommendations
+   → Behavioral signals (follows + saves) → Better recommendations
 ```
 
 ### Data model
@@ -84,8 +84,16 @@ database level (`supabase/migrations/0001_init.sql`).
 
 ### Recommendation (MVP)
 
-Rank = **interest-match count first, recency second** — no ML. Behavioral
-signals (follows, saves, views, searches) are the deferred future layer.
+**For You** ranks posts by a small, explainable relevance score — still no ML:
+
+- **+1** per matching explicit interest (your Interest DNA)
+- **+0.5** if you follow the author
+- **+0.5** if the post matches an interest you've saved content in
+- ties break by recency (interest relevance always outweighs behaviour)
+
+There's also a **Following** feed — posts from creators you follow, newest
+first. Views, searches and deeper engagement scoring remain the deferred
+future layer.
 
 ### Project layout
 
@@ -109,7 +117,9 @@ supabase/seed.sql      interests catalogue
 - ✅ Discovery — home feed ranked by Interest DNA, recommended creators
 - ✅ Creator — profile, posts, interest tags, publishing
 - ✅ Social — follow and save
+- ✅ Following feed — latest posts from creators you follow
+- ✅ Signal-boosted ranking — follows and saves nudge relevance
 - ✅ Search — interests, creators, posts
 
-**Deferred:** ML recommendations, real-time chat, payments, analytics, mobile
-apps, complex monetization.
+**Deferred:** ML recommendations, view/search engagement signals, real-time
+chat, payments, analytics, mobile apps, complex monetization.

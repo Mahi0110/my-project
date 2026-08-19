@@ -27,10 +27,24 @@ export function PostCard({
             <p className="text-sm text-slate-500">@{post.author.username}</p>
           </div>
         </Link>
-        {showScore && typeof post.score === "number" && post.score > 0 && (
-          <span className="shrink-0 rounded-full bg-brand-50 px-2.5 py-1 text-xs font-semibold text-brand-700 ring-1 ring-brand-200">
-            {post.score} match{post.score === 1 ? "" : "es"}
-          </span>
+        {showScore && (
+          <div className="flex shrink-0 flex-col items-end gap-1">
+            {typeof post.score === "number" && post.score > 0 && (
+              <span className="rounded-full bg-brand-50 px-2.5 py-1 text-xs font-semibold text-brand-700 ring-1 ring-brand-200">
+                {post.score} match{post.score === 1 ? "" : "es"}
+              </span>
+            )}
+            {post.followed && (
+              <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                Following
+              </span>
+            )}
+            {post.saveBoosted && (
+              <span className="rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-700 ring-1 ring-amber-200">
+                Boosted by saves
+              </span>
+            )}
+          </div>
         )}
       </div>
 

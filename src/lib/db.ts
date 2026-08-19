@@ -60,18 +60,6 @@ function unknownProfile(id: string): Profile {
   };
 }
 
-function rankByMatch(posts: Post[], postInterests: Record<number, number[]>, userInterestIds: number[]) {
-  return posts
-    .map((post) => ({ post, score: matchCount(postInterests[post.id] ?? [], userInterestIds) }))
-    .filter((x) => x.score > 0)
-    .sort((a, b) => {
-      if (a.score !== b.score) return b.score - a.score;
-      return (
-        new Date(b.post.created_at).getTime() - new Date(a.post.created_at).getTime()
-      );
-    });
-}
-
 /* ------------------------------------------------------------------ */
 /* Supabase helpers                                                    */
 /* ------------------------------------------------------------------ */
@@ -112,6 +100,69 @@ async function supabaseAllPosts(): Promise<Post[]> {
     .select("id, author_id, title, content, created_at")
     .order("created_at", { ascending: false });
   return (data as Post[] | null) ?? [];
+}
+
+/* ------------------------------------------------------------------ */
+/* Unified accessors (identical behaviour in demo + Supabase modes)    */
+/* ------------------------------------------------------------------ */
+
+async function fetchAllPosts(): Promise<Post[]> {
+  if (!isSupabaseConfigured) return loadDB().posts;
+  return supabaseAllPosts();
+}
+
+async function fetchPostInterestsMap(): Promise<Record<number, number[]>> {
+  if (!isSupabaseConfigured) return loadDB().postInterests;
+  return supabasePostInterests();
+}
+
+async function fetchInterestMap(): Promise<InterestMap> {
+  if (!isSupabaseConfigured) return new Map(INTERESTS.map((i) => [i.id, i]));
+  return supabaseInterestMap();
+}
+
+async function fetchProfileMap(): Promise<ProfileMap> {
+  if (!isSupabaseConfigured) {
+    return new Map(Object.values(loadDB().profiles).map((p) => [p.id, p]));
+  }
+  return supabaseProfileMap();
+}
+
+/** Profiles the viewer follows (behavioral signal). */
+async function getFollowedUserIds(userId: string): Promise<Set<string>> {
+  if (!isSupabaseConfigured) {
+    return new Set(loadDB().follows[userId] ?? []);
+  }
+  const { data } = await supabase!
+    .from("follows")
+    .select("following_id")
+    .eq("follower_id", userId);
+  return new Set(
+    ((data as { following_id: string }[] | null) ?? []).map((r) => r.following_id)
+  );
+}
+
+/** Interests tagged on posts the viewer has saved (behavioral signal). */
+async function getSavedInterestIds(userId: string): Promise<Set<number>> {
+  if (!isSupabaseConfigured) {
+    const db = loadDB();
+    const ids = new Set<number>();
+    for (const postId of db.saves[userId] ?? []) {
+      for (const interestId of db.postInterests[postId] ?? []) ids.add(interestId);
+    }
+    return ids;
+  }
+  const { data: saved } = await supabase!
+    .from("saved_posts")
+    .select("post_id")
+    .eq("user_id", userId);
+  const postIds = ((saved as { post_id: number }[] | null) ?? []).map((r) => r.post_id);
+  if (postIds.length === 0) return new Set();
+  const { data: tags } = await supabase!
+    .from("post_interests")
+    .select("interest_id")
+    .in("post_id", postIds);
+  return new Set(((tags as { interest_id: number }[] | null) ?? []).map((r) => r.interest_id));
 }
 
 /* ------------------------------------------------------------------ */
@@ -277,38 +328,73 @@ export async function setUserInterests(
 /* ------------------------------------------------------------------ */
 
 export async function getFeedPosts(userId: string): Promise<PostWithMeta[]> {
-  if (!isSupabaseConfigured) {
-    const db = loadDB();
-    const userInterestIds = db.userInterests[userId] ?? [];
-    if (userInterestIds.length === 0) return [];
-    const interestMap = new Map(INTERESTS.map((i) => [i.id, i]));
-    const profileMap = new Map(Object.values(db.profiles).map((p) => [p.id, p]));
-    const ranked = rankByMatch(db.posts, db.postInterests, userInterestIds);
-    return enrichPosts(
-      ranked.map((r) => r.post),
-      db.postInterests,
-      interestMap,
-      profileMap,
-      (post) => matchCount(db.postInterests[post.id] ?? [], userInterestIds)
-    );
-  }
   const userInterests = await getUserInterests(userId);
-  const userInterestIds = userInterests.map((i) => i.id);
-  if (userInterestIds.length === 0) return [];
+  const explicitIds = userInterests.map((i) => i.id);
+  if (explicitIds.length === 0) return [];
+
+  const [posts, postInterests, interestMap, profileMap, followedIds, savedIds] =
+    await Promise.all([
+      fetchAllPosts(),
+      fetchPostInterestsMap(),
+      fetchInterestMap(),
+      fetchProfileMap(),
+      getFollowedUserIds(userId),
+      getSavedInterestIds(userId),
+    ]);
+
+  const explicit = new Set(explicitIds);
+
+  // Relevance v2 (explainable, still no ML):
+  //   +1     per matching explicit interest (Interest DNA)
+  //   +0.5   author is followed
+  //   +0.5   post matches an interest the viewer has saved content in
+  // Ties break by recency. Interest relevance always outweighs behaviour.
+  return posts
+    .map((post) => {
+      const ids = postInterests[post.id] ?? [];
+      const score = matchCount(ids, explicitIds);
+      if (score === 0) return null;
+      const followed = followedIds.has(post.author_id);
+      const saveBoosted = ids.some((id) => !explicit.has(id) && savedIds.has(id));
+      const relevance = score + (followed ? 0.5 : 0) + (saveBoosted ? 0.5 : 0);
+      return { post, score, followed, saveBoosted, relevance };
+    })
+    .filter((x): x is NonNullable<typeof x> => Boolean(x))
+    .sort((a, b) => {
+      if (a.relevance !== b.relevance) return b.relevance - a.relevance;
+      return (
+        new Date(b.post.created_at).getTime() - new Date(a.post.created_at).getTime()
+      );
+    })
+    .map(({ post, score, followed, saveBoosted }) => {
+      const ids = postInterests[post.id] ?? [];
+      return {
+        ...post,
+        interests: ids
+          .map((id) => interestMap.get(id))
+          .filter((i): i is Interest => Boolean(i)),
+        author: profileMap.get(post.author_id) ?? unknownProfile(post.author_id),
+        score,
+        followed,
+        saveBoosted,
+      };
+    });
+}
+
+/** Posts from creators the viewer follows, newest first (the "Following" feed). */
+export async function getFollowingFeedPosts(userId: string): Promise<PostWithMeta[]> {
+  const followedIds = await getFollowedUserIds(userId);
+  if (followedIds.size === 0) return [];
   const [posts, postInterests, interestMap, profileMap] = await Promise.all([
-    supabaseAllPosts(),
-    supabasePostInterests(),
-    supabaseInterestMap(),
-    supabaseProfileMap(),
+    fetchAllPosts(),
+    fetchPostInterestsMap(),
+    fetchInterestMap(),
+    fetchProfileMap(),
   ]);
-  const ranked = rankByMatch(posts, postInterests, userInterestIds);
-  return enrichPosts(
-    ranked.map((r) => r.post),
-    postInterests,
-    interestMap,
-    profileMap,
-    (post) => matchCount(postInterests[post.id] ?? [], userInterestIds)
-  );
+  return posts
+    .filter((p) => followedIds.has(p.author_id))
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+    .map((post) => enrichPosts([post], postInterests, interestMap, profileMap)[0]);
 }
 
 export async function getPost(postId: number): Promise<PostWithMeta | null> {
